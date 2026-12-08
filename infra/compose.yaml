@@ -1,0 +1,207 @@
+
+# CodeCompass — full-stack compose
+# Dev mode:        docker compose up infra         (services only, apps run locally)
+# Production mode: docker compose --profile prod up (all services + backend + worker + frontend)
+
+services:
+  # ─────────────────────────────────────────
+  # Infrastructure services (always started)
+  # ─────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: codecompass-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-codecompass}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mypassword}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-codecompass}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: codecompass-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@codecompass.dev
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: codecompass-qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc 'echo > /dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: codecompass-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: codecompass-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 30s
+      retries: 10
+      start_period: 120s
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+    restart: unless-stopped
+
+  # ─────────────────────────────────────────
+  # Application services (profile: prod)
+  # ─────────────────────────────────────────
+  api:
+    profiles: [prod, dev]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+    container_name: codecompass-api
+    env_file:
+      - ../backend/.env
+    environment:
+      APP_ENV: local
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8000"
+      INDEXING_LOCAL_FALLBACK_ENABLED: "false"
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      QDRANT_HOST: qdrant
+      OLLAMA_BASE_URL: http://ollama:11434
+    volumes:
+      - type: bind
+        source: ${LOCAL_REPOSITORY_ROOT:-../workspace}
+        target: /workspace/repos
+        read_only: true
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    profiles: [prod, dev]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+    container_name: codecompass-worker
+    command: ["python", "run_worker.py"]
+    env_file:
+      - ../backend/.env
+    environment:
+      APP_ENV: local
+      INDEXING_LOCAL_FALLBACK_ENABLED: "false"
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      QDRANT_HOST: qdrant
+      OLLAMA_BASE_URL: http://ollama:11434
+    volumes:
+      - type: bind
+        source: ${LOCAL_REPOSITORY_ROOT:-../workspace}
+        target: /workspace/repos
+        read_only: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    profiles: [prod]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+    container_name: codecompass-frontend
+    env_file:
+      - ../frontend/.env
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+      API_INTERNAL_URL: http://api:8000/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend-dev:
+    profiles: [dev]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+      target: dev
+    container_name: codecompass-frontend-dev
+    env_file:
+      - ../frontend/.env
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+      API_INTERNAL_URL: http://api:8000/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  pgadmin_data:
+  qdrant_data:
+  redis_data:
+  ollama_data:
