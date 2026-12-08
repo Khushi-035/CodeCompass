@@ -135,7 +135,9 @@ docs/                     Architecture, API, workflow, deployment, and testing g
 
 ## Screenshots
 
-Add screenshots or a short demo GIF of the dashboard, Studio chat, and patch review to `docs/images/` and link them here.
+<img width="2562" height="1440" alt="Screenshot 2026-12-08 193436" src="https://github.com/user-attachments/assets/f9947bb8-2a38-4fd4-8d9b-2e6793a43d53" />
+
+
 
 ## Demo walkthrough
 
